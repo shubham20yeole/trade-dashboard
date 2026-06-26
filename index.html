@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markov Regime Tracker</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c232c; --line:#30363d;
+    --txt:#e6edf3; --muted:#8b949e; --up:#3fb950; --down:#f85149;
+    --flat:#d29922; --accent:#58a6ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1080px;margin:0 auto;padding:24px 18px 64px}
+  h1{font-size:22px;margin:0 0 2px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:24px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .stat .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .stat .v{font-size:26px;font-weight:600;margin-top:4px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:22px}
+  .panel h2{font-size:15px;margin:0 0 14px;color:var(--muted);font-weight:600;
+            text-transform:uppercase;letter-spacing:.04em}
+  canvas{max-height:300px}
+  details{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;overflow:hidden}
+  summary{list-style:none;cursor:pointer;padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  summary::-webkit-details-marker{display:none}
+  summary:hover{background:var(--panel2)}
+  .tk{font-size:18px;font-weight:700;min-width:62px}
+  .pill{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line)}
+  .pill.up{color:var(--up);border-color:#1f5128}
+  .pill.down{color:var(--down);border-color:#5c2222}
+  .pill.flat{color:var(--flat);border-color:#5c4a18}
+  .hr{margin-left:auto;color:var(--muted);font-size:13px}
+  .hr b{color:var(--txt);font-size:15px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:right;padding:7px 10px;border-top:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--muted);font-weight:600;border-top:none}
+  tbody tr:hover{background:var(--panel2)}
+  .pos{color:var(--up)} .neg{color:var(--down)} .mut{color:var(--muted)}
+  .tick{color:var(--up);font-weight:700} .cross{color:var(--down);font-weight:700}
+  .tcontent{padding:0 14px 14px}
+  .empty{color:var(--muted);text-align:center;padding:40px}
+  .note{color:var(--muted);font-size:12px;margin-top:8px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Markov Regime Tracker</h1>
+  <div class="sub" id="sub"></div>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="panel">
+    <h2>Strategy equity (compounded, directional)</h2>
+    <canvas id="equity"></canvas>
+    <div class="note" id="eqnote"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Per-ticker directional hit-rate</h2>
+    <canvas id="bars"></canvas>
+    <div class="note">Bars shown once a ticker has at least one scored, directional prediction. Dashed line = 50% coin-flip.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Today's predictions — sorted by signal strength</h2>
+    <table>
+      <thead><tr>
+        <th style="text-align:left">Ticker</th>
+        <th>Regime (20d)</th><th>Regime (5d)</th>
+        <th>Predicted</th>
+        <th>P(Bear)</th><th>P(Side)</th><th>P(Bull)</th>
+        <th>Signal</th>
+      </tr></thead>
+      <tbody id="today-body"></tbody>
+    </table>
+    <div class="note">All 24 tickers shown. Pick your top 3 from directional calls (up/down). Flat = signal below confidence threshold.</div>
+  </div>
+
+  <h2 style="font-size:15px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:26px 0 12px">
+    Per ticker — predicted vs. actual</h2>
+  <div id="tickers"></div>
+</div>
+
+<script>
+const DATA = {"updated": "2026-06-26 09:38 UTC", "overall": {"n_scored": 72, "n_directional": 72, "hit_rate": 0.5, "avg_return": -0.001667, "equity": 0.8338, "sharpe": -0.64, "pending": 24, "n_tickers": 24}, "equity": {"dates": ["2026-06-23", "2026-06-24", "2026-06-25"], "values": [0.97085, 0.974346, 0.994366]}, "tickers": [{"ticker": "AAPL", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.0753, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8944", "p_bear": "0.8944", "p_side": "0.1056", "p_bull": "0.0000", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8936", "p_bear": "0.8936", "p_side": "0.1064", "p_bull": "0.0000", "target": "2026-06-25", "realized": "-0.061178", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8929", "p_bear": "0.8929", "p_side": "0.1071", "p_bull": "0.0000", "target": "2026-06-24", "realized": "-0.004145", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8921", "p_bear": "0.8921", "p_side": "0.1079", "p_bull": "0.0000", "target": "2026-06-23", "realized": "-0.009124", "correct": "1"}]}, {"ticker": "GOOGL", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.0172, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8808", "p_bear": "0.8874", "p_side": "0.1060", "p_bull": "0.0066", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8808", "p_bear": "0.8874", "p_side": "0.1060", "p_bull": "0.0066", "target": "2026-06-25", "realized": "-0.004576", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8800", "p_bear": "0.8867", "p_side": "0.1067", "p_bull": "0.0067", "target": "2026-06-24", "realized": "-0.002427", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8792", "p_bear": "0.8859", "p_side": "0.1074", "p_bull": "0.0067", "target": "2026-06-23", "realized": "-0.010152", "correct": "1"}]}, {"ticker": "META", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.0378, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8413", "p_bear": "0.8624", "p_side": "0.1164", "p_bull": "0.0212", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8413", "p_bear": "0.8624", "p_side": "0.1164", "p_bull": "0.0212", "target": "2026-06-25", "realized": "-0.026539", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8413", "p_bear": "0.8624", "p_side": "0.1164", "p_bull": "0.0212", "target": "2026-06-24", "realized": "-0.008058", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8404", "p_bear": "0.8617", "p_side": "0.1170", "p_bull": "0.0213", "target": "2026-06-23", "realized": "-0.002926", "correct": "1"}]}, {"ticker": "NVDA", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.0638, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8063", "p_bear": "0.8313", "p_side": "0.1437", "p_bull": "0.0250", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8063", "p_bear": "0.8313", "p_side": "0.1437", "p_bull": "0.0250", "target": "2026-06-25", "realized": "-0.016382", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8050", "p_bear": "0.8302", "p_side": "0.1447", "p_bull": "0.0252", "target": "2026-06-24", "realized": "-0.005199", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8038", "p_bear": "0.8291", "p_side": "0.1456", "p_bull": "0.0253", "target": "2026-06-23", "realized": "-0.041265", "correct": "1"}]}, {"ticker": "PLTR", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.1092, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.7554", "p_bear": "0.8273", "p_side": "0.1007", "p_bull": "0.0719", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.7536", "p_bear": "0.8261", "p_side": "0.1014", "p_bull": "0.0725", "target": "2026-06-25", "realized": "-0.054890", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.7518", "p_bear": "0.8248", "p_side": "0.1022", "p_bull": "0.0730", "target": "2026-06-24", "realized": "-0.027421", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.7500", "p_bear": "0.8235", "p_side": "0.1029", "p_bull": "0.0735", "target": "2026-06-23", "realized": "-0.023431", "correct": "1"}]}, {"ticker": "TSLA", "hit_rate": 1.0, "n_scored": 3, "n_directional": 3, "equity": 1.0759, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8232", "p_bear": "0.8737", "p_side": "0.0758", "p_bull": "0.0505", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8223", "p_bear": "0.8731", "p_side": "0.0761", "p_bull": "0.0508", "target": "2026-06-25", "realized": "-0.001092", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8214", "p_bear": "0.8724", "p_side": "0.0765", "p_bull": "0.0510", "target": "2026-06-24", "realized": "-0.015932", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8205", "p_bear": "0.8718", "p_side": "0.0769", "p_bull": "0.0513", "target": "2026-06-23", "realized": "-0.057869", "correct": "1"}]}, {"ticker": "ADBE", "hit_rate": 0.6667, "n_scored": 3, "n_directional": 3, "equity": 1.0073, "pending": 1, "latest_dir": "flat", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Bear", "diverges": "Y", "pred": "flat", "signal": "0.0561", "p_bear": "0.1589", "p_side": "0.6262", "p_bull": "0.2150", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.9125", "p_bear": "0.9202", "p_side": "0.0722", "p_bull": "0.0076", "target": "2026-06-25", "realized": "-0.016076", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.9122", "p_bear": "0.9198", "p_side": "0.0725", "p_bull": "0.0076", "target": "2026-06-24", "realized": "-0.004356", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.9119", "p_bear": "0.9195", "p_side": "0.0728", "p_bull": "0.0077", "target": "2026-06-23", "realized": "0.012981", "correct": "0"}]}, {"ticker": "AVGO", "hit_rate": 0.6667, "n_scored": 3, "n_directional": 3, "equity": 1.0338, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8199", "p_bear": "0.8447", "p_side": "0.1304", "p_bull": "0.0248", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8199", "p_bear": "0.8447", "p_side": "0.1304", "p_bull": "0.0248", "target": "2026-06-25", "realized": "-0.008271", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8187", "p_bear": "0.8438", "p_side": "0.1313", "p_bull": "0.0250", "target": "2026-06-24", "realized": "0.005051", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8176", "p_bear": "0.8428", "p_side": "0.1321", "p_bull": "0.0252", "target": "2026-06-23", "realized": "-0.030551", "correct": "1"}]}, {"ticker": "CRM", "hit_rate": 0.6667, "n_scored": 3, "n_directional": 3, "equity": 0.9988, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8612", "p_bear": "0.8804", "p_side": "0.1005", "p_bull": "0.0191", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8606", "p_bear": "0.8798", "p_side": "0.1010", "p_bull": "0.0192", "target": "2026-06-25", "realized": "-0.016824", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8599", "p_bear": "0.8792", "p_side": "0.1014", "p_bull": "0.0193", "target": "2026-06-24", "realized": "-0.004302", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8592", "p_bear": "0.8786", "p_side": "0.1019", "p_bull": "0.0194", "target": "2026-06-23", "realized": "0.021982", "correct": "0"}]}, {"ticker": "MSFT", "hit_rate": 0.6667, "n_scored": 3, "n_directional": 3, "equity": 1.039, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8333", "p_bear": "0.8438", "p_side": "0.1458", "p_bull": "0.0104", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8333", "p_bear": "0.8438", "p_side": "0.1458", "p_bull": "0.0104", "target": "2026-06-25", "realized": "-0.034559", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8325", "p_bear": "0.8429", "p_side": "0.1466", "p_bull": "0.0105", "target": "2026-06-24", "realized": "-0.022677", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8316", "p_bear": "0.8421", "p_side": "0.1474", "p_bull": "0.0105", "target": "2026-06-23", "realized": "0.017967", "correct": "0"}]}, {"ticker": "NOW", "hit_rate": 0.6667, "n_scored": 3, "n_directional": 3, "equity": 1.0353, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.9062", "p_bear": "0.9241", "p_side": "0.0580", "p_bull": "0.0179", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8973", "p_bear": "0.9196", "p_side": "0.0580", "p_bull": "0.0223", "target": "2026-06-25", "realized": "-0.045629", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8969", "p_bear": "0.9193", "p_side": "0.0583", "p_bull": "0.0224", "target": "2026-06-24", "realized": "-0.022306", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8964", "p_bear": "0.9189", "p_side": "0.0586", "p_bull": "0.0225", "target": "2026-06-23", "realized": "0.031502", "correct": "0"}]}, {"ticker": "AMD", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9654, "pending": 1, "latest_dir": "up", "latest_regime": "Bull", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bull", "long_regime": "Bull", "diverges": "N", "pred": "up", "signal": "0.8918", "p_bear": "0.0216", "p_side": "0.0649", "p_bull": "0.9134", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8913", "p_bear": "0.0217", "p_side": "0.0652", "p_bull": "0.9130", "target": "2026-06-25", "realized": "0.024685", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8908", "p_bear": "0.0218", "p_side": "0.0655", "p_bull": "0.9127", "target": "2026-06-24", "realized": "-0.000212", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8904", "p_bear": "0.0219", "p_side": "0.0658", "p_bull": "0.9123", "target": "2026-06-23", "realized": "-0.057611", "correct": "0"}]}, {"ticker": "AMZN", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 1.0244, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8554", "p_bear": "0.8795", "p_side": "0.0964", "p_bull": "0.0241", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8554", "p_bear": "0.8795", "p_side": "0.0964", "p_bull": "0.0241", "target": "2026-06-25", "realized": "-0.030990", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8545", "p_bear": "0.8788", "p_side": "0.0970", "p_bull": "0.0242", "target": "2026-06-24", "realized": "0.000683", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8537", "p_bear": "0.8780", "p_side": "0.0976", "p_bull": "0.0244", "target": "2026-06-23", "realized": "0.005670", "correct": "0"}]}, {"ticker": "ANET", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9478, "pending": 1, "latest_dir": "flat", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Bull", "diverges": "Y", "pred": "flat", "signal": "0.0909", "p_bear": "0.1818", "p_side": "0.5455", "p_bull": "0.2727", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8727", "p_bear": "0.0262", "p_side": "0.0749", "p_bull": "0.8989", "target": "2026-06-25", "realized": "0.022938", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8652", "p_bear": "0.0300", "p_side": "0.0749", "p_bull": "0.8951", "target": "2026-06-24", "realized": "-0.002836", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8647", "p_bear": "0.0301", "p_side": "0.0752", "p_bull": "0.8947", "target": "2026-06-23", "realized": "-0.070807", "correct": "0"}]}, {"ticker": "INTC", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9427, "pending": 1, "latest_dir": "up", "latest_regime": "Bull", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bull", "long_regime": "Bull", "diverges": "N", "pred": "up", "signal": "0.8494", "p_bear": "0.0309", "p_side": "0.0888", "p_bull": "0.8803", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8456", "p_bear": "0.0309", "p_side": "0.0927", "p_bull": "0.8764", "target": "2026-06-25", "realized": "0.009267", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8456", "p_bear": "0.0309", "p_side": "0.0927", "p_bull": "0.8764", "target": "2026-06-24", "realized": "-0.004763", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8450", "p_bear": "0.0310", "p_side": "0.0930", "p_bull": "0.8760", "target": "2026-06-23", "realized": "-0.061445", "correct": "0"}]}, {"ticker": "MRVL", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9136, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bull", "diverges": "Y", "pred": "down", "signal": "-0.8054", "p_bear": "0.8456", "p_side": "0.1141", "p_bull": "0.0403", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.9043", "p_bear": "0.0177", "p_side": "0.0603", "p_bull": "0.9220", "target": "2026-06-25", "realized": "0.016480", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.9039", "p_bear": "0.0178", "p_side": "0.0605", "p_bull": "0.9217", "target": "2026-06-24", "realized": "-0.008386", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.9036", "p_bear": "0.0179", "p_side": "0.0607", "p_bull": "0.9214", "target": "2026-06-23", "realized": "-0.093614", "correct": "0"}]}, {"ticker": "MU", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 1.0018, "pending": 1, "latest_dir": "up", "latest_regime": "Bull", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bull", "long_regime": "Bull", "diverges": "N", "pred": "up", "signal": "0.8719", "p_bear": "0.0463", "p_side": "0.0356", "p_bull": "0.9181", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8714", "p_bear": "0.0464", "p_side": "0.0357", "p_bull": "0.9179", "target": "2026-06-25", "realized": "0.157414", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8710", "p_bear": "0.0466", "p_side": "0.0358", "p_bull": "0.9176", "target": "2026-06-24", "realized": "-0.003100", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8705", "p_bear": "0.0468", "p_side": "0.0360", "p_bull": "0.9173", "target": "2026-06-23", "realized": "-0.131759", "correct": "0"}]}, {"ticker": "QCOM", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9142, "pending": 1, "latest_dir": "down", "latest_regime": "Bear", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bear", "long_regime": "Bear", "diverges": "N", "pred": "down", "signal": "-0.8200", "p_bear": "0.8400", "p_side": "0.1400", "p_bull": "0.0200", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8200", "p_bear": "0.8400", "p_side": "0.1400", "p_bull": "0.0200", "target": "2026-06-25", "realized": "0.037941", "correct": "0"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8200", "p_bear": "0.8400", "p_side": "0.1400", "p_bull": "0.0200", "target": "2026-06-24", "realized": "-0.032920", "correct": "1"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8511", "p_bear": "0.0319", "p_side": "0.0851", "p_bull": "0.8830", "target": "2026-06-23", "realized": "-0.080081", "correct": "0"}]}, {"ticker": "SOXQ", "hit_rate": 0.3333, "n_scored": 3, "n_directional": 3, "equity": 0.9539, "pending": 1, "latest_dir": "up", "latest_regime": "Bull", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bull", "long_regime": "Bull", "diverges": "N", "pred": "up", "signal": "0.8973", "p_bear": "0.0114", "p_side": "0.0798", "p_bull": "0.9087", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8969", "p_bear": "0.0115", "p_side": "0.0802", "p_bull": "0.9084", "target": "2026-06-25", "realized": "0.037415", "correct": "1"}, {"asof": "2026-06-23", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8966", "p_bear": "0.0115", "p_side": "0.0805", "p_bull": "0.9080", "target": "2026-06-24", "realized": "-0.002545", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8962", "p_bear": "0.0115", "p_side": "0.0808", "p_bull": "0.9077", "target": "2026-06-23", "realized": "-0.078186", "correct": "0"}]}, {"ticker": "CSCO", "hit_rate": 0.0, "n_scored": 3, "n_directional": 3, "equity": 0.9789, "pending": 1, "latest_dir": "flat", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Sideways", "diverges": "N", "pred": "flat", "signal": "0.0522", "p_bear": "0.1194", "p_side": "0.7090", "p_bull": "0.1716", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.0522", "p_bear": "0.1194", "p_side": "0.7090", "p_bull": "0.1716", "target": "2026-06-25", "realized": "-0.006348", "correct": "0"}, {"asof": "2026-06-23", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.0522", "p_bear": "0.1194", "p_side": "0.7090", "p_bull": "0.1716", "target": "2026-06-24", "realized": "-0.011721", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.9158", "p_bear": "0.0000", "p_side": "0.0842", "p_bull": "0.9158", "target": "2026-06-23", "realized": "-0.003127", "correct": "0"}]}, {"ticker": "NOK", "hit_rate": 0.0, "n_scored": 3, "n_directional": 3, "equity": 0.9302, "pending": 1, "latest_dir": "up", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Bear", "diverges": "Y", "pred": "up", "signal": "0.2254", "p_bear": "0.0845", "p_side": "0.6056", "p_bull": "0.3099", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8818", "p_bear": "0.9000", "p_side": "0.0818", "p_bull": "0.0182", "target": "2026-06-25", "realized": "0.012310", "correct": "0"}, {"asof": "2026-06-23", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8807", "p_bear": "0.8991", "p_side": "0.0826", "p_bull": "0.0183", "target": "2026-06-24", "realized": "0.008029", "correct": "0"}, {"asof": "2026-06-22", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.2361", "p_bear": "0.0694", "p_side": "0.6250", "p_bull": "0.3056", "target": "2026-06-23", "realized": "-0.050589", "correct": "0"}]}, {"ticker": "ON", "hit_rate": 0.0, "n_scored": 3, "n_directional": 3, "equity": 0.857, "pending": 1, "latest_dir": "up", "latest_regime": "Bull", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Bull", "long_regime": "Bear", "diverges": "Y", "pred": "up", "signal": "0.8372", "p_bear": "0.0279", "p_side": "0.1070", "p_bull": "0.8651", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8462", "p_bear": "0.8769", "p_side": "0.0923", "p_bull": "0.0308", "target": "2026-06-25", "realized": "0.025920", "correct": "0"}, {"asof": "2026-06-23", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.0682", "p_bear": "0.2045", "p_side": "0.5227", "p_bull": "0.2727", "target": "2026-06-24", "realized": "-0.011276", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8380", "p_bear": "0.0278", "p_side": "0.1065", "p_bull": "0.8657", "target": "2026-06-23", "realized": "-0.110148", "correct": "0"}]}, {"ticker": "QQQ", "hit_rate": 0.0, "n_scored": 3, "n_directional": 3, "equity": 0.9552, "pending": 1, "latest_dir": "flat", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Sideways", "diverges": "N", "pred": "flat", "signal": "0.1034", "p_bear": "0.0862", "p_side": "0.7241", "p_bull": "0.1897", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8557", "p_bear": "0.8557", "p_side": "0.1443", "p_bull": "0.0000", "target": "2026-06-25", "realized": "0.008106", "correct": "0"}, {"asof": "2026-06-23", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.1092", "p_bear": "0.0805", "p_side": "0.7299", "p_bull": "0.1897", "target": "2026-06-24", "realized": "-0.004246", "correct": "0"}, {"asof": "2026-06-22", "regime": "Bull", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.8596", "p_bear": "0.0000", "p_side": "0.1404", "p_bull": "0.8596", "target": "2026-06-23", "realized": "-0.032929", "correct": "0"}]}, {"ticker": "SPY", "hit_rate": 0.0, "n_scored": 3, "n_directional": 3, "equity": 0.9836, "pending": 1, "latest_dir": "flat", "latest_regime": "Sideways", "latest_asof": "2026-06-25", "rows": [{"asof": "2026-06-25", "regime": "Sideways", "long_regime": "Bear", "diverges": "Y", "pred": "flat", "signal": "0.0900", "p_bear": "0.0569", "p_side": "0.7962", "p_bull": "0.1469", "target": "", "realized": "", "correct": ""}, {"asof": "2026-06-24", "regime": "Bear", "long_regime": "", "diverges": "", "pred": "down", "signal": "-0.8625", "p_bear": "0.8625", "p_side": "0.1375", "p_bull": "0.0000", "target": "2026-06-25", "realized": "0.001446", "correct": "0"}, {"asof": "2026-06-23", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.0995", "p_bear": "0.0521", "p_side": "0.7962", "p_bull": "0.1517", "target": "2026-06-24", "realized": "-0.000463", "correct": "0"}, {"asof": "2026-06-22", "regime": "Sideways", "long_regime": "", "diverges": "", "pred": "up", "signal": "0.0936", "p_bear": "0.0591", "p_side": "0.7882", "p_bull": "0.1527", "target": "2026-06-23", "realized": "-0.014522", "correct": "0"}]}]};
+const fmtPct = v => v==null ? "—" : (v*100).toFixed(1)+"%";
+const fmtSignedPct = v => { if(v===""||v==null) return ""; const n=+v*100; return (n>=0?"+":"")+n.toFixed(2)+"%"; };
+const dirPill = d => `<span class="pill ${d}">${d||"—"}</span>`;
+
+// ---- summary line + stat cards ----
+const o = DATA.overall;
+document.getElementById("sub").innerHTML =
+  `Updated ${DATA.updated} · ${o.n_tickers} tickers · ${o.n_directional} scored, ${o.pending} awaiting outcome`;
+
+const cards = [
+  ["Directional accuracy", fmtPct(o.hit_rate)],
+  ["Scored predictions", o.n_directional],
+  ["Cumulative equity", o.equity!=null ? o.equity.toFixed(3)+"×" : "—"],
+  ["Avg return / trade", o.avg_return==null ? "—" : (o.avg_return*100>=0?"+":"")+(o.avg_return*100).toFixed(3)+"%"],
+  ["Annualised Sharpe", o.sharpe==null ? "—" : o.sharpe.toFixed(2)],
+];
+document.getElementById("cards").innerHTML = cards.map(([k,v])=>
+  `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+const gridC = "#30363d", tickC = "#8b949e";
+Chart.defaults.color = tickC; Chart.defaults.borderColor = gridC; Chart.defaults.font.family="inherit";
+
+// ---- equity curve ----
+const eq = DATA.equity;
+if (eq.dates.length){
+  new Chart(document.getElementById("equity"),{
+    type:"line",
+    data:{labels:eq.dates,datasets:[{data:eq.values,borderColor:"#58a6ff",
+      backgroundColor:"rgba(88,166,255,.12)",fill:true,tension:.25,pointRadius:eq.dates.length>40?0:3,borderWidth:2}]},
+    options:{plugins:{legend:{display:false}},scales:{
+      y:{grid:{color:gridC},ticks:{callback:v=>v.toFixed(2)+"×"}},
+      x:{grid:{display:false}}},maintainAspectRatio:false}
+  });
+  document.getElementById("eqnote").textContent =
+    `Each step = mean of that session's per-ticker directional trades, compounded.`;
+} else {
+  document.getElementById("equity").outerHTML =
+    `<div class="empty">No matured outcomes yet — the curve appears after the first prediction is scored.</div>`;
+}
+
+// ---- per-ticker hit-rate bars ----
+const scored = DATA.tickers.filter(t=>t.n_directional>0);
+if (scored.length){
+  new Chart(document.getElementById("bars"),{
+    type:"bar",
+    data:{labels:scored.map(t=>t.ticker),datasets:[{
+      data:scored.map(t=>+(t.hit_rate*100).toFixed(1)),
+      backgroundColor:scored.map(t=>t.hit_rate>=.5?"rgba(63,185,80,.7)":"rgba(248,81,73,.7)"),
+      borderColor:scored.map(t=>t.hit_rate>=.5?"#3fb950":"#f85149"),borderWidth:1}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{
+        label:c=>` ${c.parsed.y}%  (${scored[c.dataIndex].n_directional} scored)`}}},
+      scales:{y:{grid:{color:gridC},min:0,max:100,ticks:{callback:v=>v+"%"}},x:{grid:{display:false}}},
+      maintainAspectRatio:false}
+  });
+  // 50% reference line via a plugin-free dataset overlay
+} else {
+  document.getElementById("bars").outerHTML =
+    `<div class="empty">Hit-rate bars appear once predictions start being scored.</div>`;
+}
+
+// ---- today's predictions summary table ----
+const pct = v => v===""||v==null ? "—" : (+v*100).toFixed(0)+"%";
+const allLatest = DATA.tickers.filter(t=>t.rows.length>0).map(t=>({tk:t.ticker,...t.rows[0]}));
+const latestDate = allLatest.reduce((mx,r)=>r.asof>mx?r.asof:mx,"");
+const todayPreds = allLatest.filter(r=>r.asof===latestDate)
+  .sort((a,b)=>Math.abs(+b.signal||0)-Math.abs(+a.signal||0));
+document.getElementById("today-body").innerHTML = todayPreds.map(r=>{
+  const divIcon = r.diverges==="Y" ? ` <span style="color:var(--flat)" title="20d disagrees">⚡</span>` : "";
+  const sig = r.signal===""?"—":(+r.signal>=0?"+":"")+((+r.signal)*100).toFixed(0)+"%";
+  const bearCls = r.p_bear&&+r.p_bear>0.45?"neg":"mut";
+  const bullCls = r.p_bull&&+r.p_bull>0.45?"pos":"mut";
+  return `<tr>
+    <td style="font-weight:700">${r.tk}</td>
+    <td class="mut">${r.long_regime||"—"}</td>
+    <td>${r.regime||"—"}${divIcon}</td>
+    <td>${dirPill(r.pred)}</td>
+    <td class="${bearCls}">${pct(r.p_bear)}</td>
+    <td class="mut">${pct(r.p_side)}</td>
+    <td class="${bullCls}">${pct(r.p_bull)}</td>
+    <td class="mut">${sig}</td>
+  </tr>`;
+}).join("")||`<tr><td colspan="8" class="mut" style="text-align:center">No predictions yet</td></tr>`;
+
+// ---- per-ticker detail ----
+document.getElementById("tickers").innerHTML = DATA.tickers.map(t=>{
+  const hr = t.n_directional ? `<b>${fmtPct(t.hit_rate)}</b> hit · ${t.n_directional} scored`
+                             : `${t.pending} pending`;
+  const rows = t.rows.map(r=>{
+    const real = r.realized==="" ? `<span class="mut">pending</span>`
+      : `<span class="${+r.realized>=0?'pos':'neg'}">${fmtSignedPct(r.realized)}</span>`;
+    const corr = r.correct==="1" ? `<span class="tick">✓</span>`
+      : r.correct==="0" ? `<span class="cross">✗</span>` : `<span class="mut">—</span>`;
+    const pbull = r.p_bull===""?"—":(+r.p_bull*100).toFixed(0)+"%";
+    const pbear = r.p_bear===""?"—":(+r.p_bear*100).toFixed(0)+"%";
+    const pside = r.p_side===""?"—":(+r.p_side*100).toFixed(0)+"%";
+    const divIcon = r.diverges==="Y" ? ` <span style="color:var(--flat)" title="5d vs 20d diverge">⚡</span>` : "";
+    return `<tr>
+      <td>${r.asof}</td>
+      <td class="mut">${r.long_regime||"—"}</td>
+      <td>${r.regime||"—"}${divIcon}</td>
+      <td>${dirPill(r.pred)}</td>
+      <td class="mut">${pbear}</td><td class="mut">${pside}</td><td class="mut">${pbull}</td>
+      <td class="mut">${r.target||"—"}</td>
+      <td>${real}</td><td>${corr}</td></tr>`;
+  }).join("");
+  return `<details>
+    <summary>
+      <span class="tk">${t.ticker}</span>
+      ${dirPill(t.latest_dir)}
+      <span class="mut">${t.latest_regime||""} · as of ${t.latest_asof||"—"}</span>
+      <span class="hr">${hr}</span>
+    </summary>
+    <div class="tcontent">
+      <table>
+        <thead><tr>
+          <th>Pred. made</th><th>Regime (20d)</th><th>Regime (5d)</th><th>Predicted</th>
+          <th>P(Bear)</th><th>P(Side)</th><th>P(Bull)</th>
+          <th>Target session</th><th>Actual</th><th>Hit</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </details>`;
+}).join("") || `<div class="empty">No predictions logged yet.</div>`;
+</script>
+</body>
+</html>
